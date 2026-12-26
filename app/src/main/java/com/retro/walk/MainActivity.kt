@@ -70,7 +70,10 @@ fun loadSongs(c: Context): List<Song> = runCatching {
     val m = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     val cols = arrayOf("_id", "title", "artist", "album", "date_added", "duration")
     val list = mutableListOf<Song>()
-    c.contentResolver.query(m, cols, "mime_type=?", arrayOf("audio/mpeg"), "title COLLATE NOCASE")?.use {
+    // MP3, FLAC y Opus. Se dejan fuera las notas de voz (WhatsApp las guarda en Opus)
+    val where = "(mime_type IN (?,?,?,?) OR _display_name LIKE ?) AND (relative_path IS NULL OR relative_path NOT LIKE ?)"
+    val args = arrayOf("audio/mpeg", "audio/flac", "audio/x-flac", "audio/opus", "%.opus", "%Voice Notes%")
+    c.contentResolver.query(m, cols, where, args, "title COLLATE NOCASE")?.use {
         while (it.moveToNext()) list += Song(ContentUris.withAppendedId(m, it.getLong(0)).toString(),
             it.getString(1) ?: "Sin título", it.getString(2) ?: "Artista desconocido",
             it.getString(3) ?: "", it.getLong(4), it.getLong(5))
@@ -128,6 +131,7 @@ fun App() {
             arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
     }
+    LaunchedEffect(Unit) { Albums.load(ctx) }
     LaunchedEffect(granted) { songs = withContext(Dispatchers.IO) { loadSongs(ctx) } }
     DisposableEffect(Unit) {
         val f = MediaController.Builder(ctx, SessionToken(ctx, ComponentName(ctx, PlayerService::class.java))).buildAsync()
@@ -289,6 +293,7 @@ fun App() {
         }
     }
         if (effects) EqualizerScreen { effects = false }
+        AlbumEditor(ctx, songs)
         DeleteHost { gone ->
             player?.let { p -> for (i in p.mediaItemCount - 1 downTo 0) if (p.getMediaItemAt(i).mediaId == gone.uri) p.removeMediaItem(i) }
             granted++
@@ -405,6 +410,8 @@ fun Library(songs: List<Song>, favs: Set<String>, current: Song?, search: String
     BackHandler(section != "") { back() }
     val tiles = listOf("songs" to "Canciones", "albums" to "Álbumes", "artists" to "Artistas",
         "new" to "Añadidas recientemente", "fav" to "Favoritos")
+    val byUri = remember(songs) { songs.associateBy { it.uri } }
+    val mine = if (section == "albums") Albums.list.find { it.key == group } else null
     fun key(s: Song) = if (section == "albums") s.album.ifBlank { "Sin álbum" } else s.artist
     Column(modifier.refocus(section + group)) {
         if (search != null) {
@@ -418,7 +425,7 @@ fun Library(songs: List<Song>, favs: Set<String>, current: Song?, search: String
                 Text("Mi música", Modifier.align(Alignment.BottomStart).padding(16.dp), fontSize = 32.sp)
             }
             val photos = listOf(R.drawable.w_t_songs, R.drawable.w_t_albums, R.drawable.w_t_artists, R.drawable.w_t_new, R.drawable.w_t_fav)
-            val counts = remember(songs, favs) { listOf(songs.size, songs.map { it.album }.distinct().size, songs.map { it.artist }.distinct().size,
+            val counts = remember(songs, favs, Albums.list) { listOf(songs.size, songs.map { it.album }.distinct().size + Albums.list.size, songs.map { it.artist }.distinct().size,
                 songs.size, songs.count { it.uri in favs }) }
             LazyVerticalGrid(GridCells.Fixed(if (LocalConfiguration.current.screenWidthDp > 600) 5 else 3), contentPadding = PaddingValues(14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -437,13 +444,14 @@ fun Library(songs: List<Song>, favs: Set<String>, current: Song?, search: String
                 Ico("back", 48.dp) { back() }
                 Column {
                     Text("MI MÚSICA", fontSize = 12.sp)
-                    Text(group ?: tiles.first { it.first == section }.second, fontSize = 22.sp, maxLines = 1)
+                    Text(mine?.name ?: group ?: tiles.first { it.first == section }.second, fontSize = 22.sp, maxLines = 1)
                 }
             }
             val grouped = section == "albums" || section == "artists"
             if (grouped && group == null) {
                 val names = remember(songs, section) { songs.groupingBy { key(it) }.eachCount().toSortedMap(String.CASE_INSENSITIVE_ORDER).toList() }
                 LazyColumn(Modifier.weight(1f)) {
+                    if (section == "albums") item { AlbumShelf(byUri) { group = it.key } }
                     itemsIndexed(names) { _, n ->
                         Column(Modifier.fillMaxWidth().clickable { group = n.first }.padding(16.dp, 8.dp)) {
                             Text(n.first, fontSize = 19.sp, maxLines = 1)
@@ -451,6 +459,10 @@ fun Library(songs: List<Song>, favs: Set<String>, current: Song?, search: String
                         }
                     }
                 }
+            } else if (mine != null) {
+                val list = mine.songs.mapNotNull { byUri[it] }
+                AlbumHeader(ctx, mine, list, { play(list, 0) }) { group = null }
+                SongList(list, current, Modifier.weight(1f)) { play(list, it) }
             } else {
                 val list = when (section) {
                     "new" -> songs.sortedByDescending { it.added }

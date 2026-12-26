@@ -12,7 +12,14 @@ It is made for people who are tired of flat, minimalist designs and miss the int
 - Play queue, favorites and recently added songs
 - Portrait and landscape layouts
 - Visualizers inspired by PSP and PS Vita, with lyrics support (.lrc)
-- MP3 playback
+- MP3, FLAC and Opus playback
+- Create your own albums
+
+![Texto alternativo](Assets/1.png)
+![Texto alternativo](Assets/2.png)
+![Texto alternativo](Assets/3.png)
+![Texto alternativo](Assets/4.png)
+
 
 ![Texto alternativo](Assets/1.png)
 ![Texto alternativo](Assets/2.png)
@@ -42,7 +49,14 @@ Está hecho para personas que están cansadas de diseños planos y minimalistas 
 - Cola de reproducción, favoritos y canciones añadidas recientemente
 - Diseños en formato vertical y horizontal
 - Visualizadores inspirados en PSP y PS Vita, con soporte para letras (.lrc)
-- - Reproducción de MP3
+- Reproducción de MP3, FLAC y Opus
+- Crea tus propios álbumes
+
+![Texto alternativo](Assets/1.png)
+![Texto alternativo](Assets/2.png)
+![Texto alternativo](Assets/3.png)
+![Texto alternativo](Assets/4.png)
+
 
 ![Texto alternativo](Assets/1.png)
 ![Texto alternativo](Assets/2.png)
