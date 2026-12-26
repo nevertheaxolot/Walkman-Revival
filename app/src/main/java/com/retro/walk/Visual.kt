@@ -198,7 +198,7 @@ fun VisualizerScreen(song: Song?, s: State, p: MediaController?, color: Color, c
             }
         }
         Column(Modifier.fillMaxWidth().glass().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (style == 0 || style == 2) Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(song, Modifier.size(42.dp), 140)
                 Box(Modifier.padding(horizontal = 8.dp).size(3.dp, 40.dp).background(Color(0xFFC030FF)))
                 Column(Modifier.weight(1f)) {
@@ -207,7 +207,7 @@ fun VisualizerScreen(song: Song?, s: State, p: MediaController?, color: Color, c
                 }
                 if (wide) buttons()
             }
-            if (!wide || style == 1 || style == 3) buttons()
+            if (!wide) buttons()
         }
     }
 }
