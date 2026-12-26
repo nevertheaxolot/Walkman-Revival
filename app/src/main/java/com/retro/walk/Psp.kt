@@ -11,63 +11,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 
-// Pantalla de música de la PSP: cabecera, datos, visualizador y tiempo
+// Visualizadores de la PSP, solos sobre fondo negro
 @Composable
 fun PspScreen(song: Song?, s: State, lines: Boolean, lineColor: Color) {
-    val c = LocalContext.current
-    val format = remember(song?.uri) {
-        val type = song?.let { c.contentResolver.getType(android.net.Uri.parse(it.uri)) } ?: ""
-        when {
-            "flac" in type -> "FLAC"
-            "ogg" in type || "opus" in type -> "OPUS"
-            else -> "MP3"
-        }
-    }
-    val head = if (lines) listOf(Color(0xFF2FA5A5), Color(0xFF0F5F66)) else listOf(Color(0xFFAD9B72), Color(0xFF6E603F))
-    val total = s.queue.size
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(head)).padding(12.dp, 5.dp)) {
-            Text("♫ MUSIC", Modifier.weight(1f), fontSize = 16.sp)
-            Text("(${if (total > 0) s.index + 1 else 0}/$total)", fontSize = 16.sp)
-        }
-        Row(Modifier.padding(12.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (lines) Cover(song, Modifier.size(52.dp), 140)
-            else Box(Modifier.size(48.dp).border(2.dp, Color.White, RoundedCornerShape(8.dp)), Alignment.Center) {
-                Text("${s.index + 1}", fontSize = 20.sp)
-            }
-            Column(Modifier.padding(start = 14.dp)) {
-                Text(song?.title ?: "", fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(song?.artist ?: "", Modifier.weight(1f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("$format ))", Modifier.padding(top = 4.dp).background(Color(0xFFF2F2F2), RoundedCornerShape(2.dp))
-                        .padding(10.dp, 0.dp), color = Color.Black, fontSize = 12.sp)
-                }
-            }
-        }
-        if (lines) PspLines(s.playing, lineColor, Modifier.weight(1f).fillMaxWidth())
-        else PspBars(s.playing, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp))
-        Row(Modifier.fillMaxWidth().padding(14.dp, 8.dp), verticalAlignment = Alignment.Bottom) {
-            Text(if (s.playing) "▶" else "❚❚", fontSize = 24.sp)
-            if (s.shuffle) Text("SHUF", Modifier.padding(start = 24.dp).background(Color.White, RoundedCornerShape(50))
-                .padding(10.dp, 0.dp), color = Color.Black, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
-            Column(Modifier.fillMaxWidth(0.6f), horizontalAlignment = Alignment.End) {
-                Row {
-                    Text(time(s.pos), color = Color(0xFF3355FF), fontSize = 18.sp)
-                    Text(" / " + time(s.dur), fontSize = 18.sp)
-                }
-                val f = if (s.dur > 0) (s.pos.toFloat() / s.dur).coerceIn(0f, 1f) else 0f
-                Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White)) {
-                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(Color(0xFF2244EE)))
-                }
-            }
-        }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (lines) PspLines(s.playing, lineColor, Modifier.fillMaxSize())
+        else PspBars(s.playing, Modifier.fillMaxSize().padding(10.dp, 16.dp))
     }
 }
 
@@ -113,7 +65,7 @@ private fun PspBars(playing: Boolean, modifier: Modifier) {
     }
 }
 
-// Muchas líneas finas (las ondas anteriores) detrás de una brillante, en forma de lente
+// Como en la PSP: un trazo brillante que sube y baja dentro de una lente y deja su estela
 @Composable
 private fun PspLines(playing: Boolean, color: Color, modifier: Modifier) {
     val now = frames()
@@ -122,21 +74,31 @@ private fun PspLines(playing: Boolean, color: Color, modifier: Modifier) {
     val last = remember { longArrayOf(0L) }
     Canvas(modifier) {
         val t = now.value
-        val wave = Levels.wave
-        val peak = max(0.2f, wave.maxOf { abs(it) })
+        val seconds = (t % 1_000_000_000_000L) / 1e9f
+        // un solo valor inválido (NaN) borraría las líneas enteras
+        val wave = Levels.wave.let { w -> FloatArray(48) { if (w[it].isFinite()) w[it] else 0f } }
+        val soft = FloatArray(48) { (wave[max(it - 1, 0)] + wave[it] * 2 + wave[min(it + 1, 47)]) / 4 }
+        val peak = max(0.08f, soft.maxOf { abs(it) })
+        val loud = (peak * 3f).coerceIn(0.55f, 1f)
+        val level = sin(seconds * 5.3f) * 0.6f
         for (i in 0 until 48) {
-            // los extremos siempre vuelven a la línea central
-            val goal = if (playing) wave[i] / peak * sin(PI.toFloat() * i / 47).pow(1.3f) else 0f
-            points[i] += (goal - points[i]) * 0.3f
+            // los extremos siempre quedan en la línea central
+            val lens = if (i == 0 || i == 47) 0f else sin(PI.toFloat() * i / 47).pow(1.3f)
+            val goal = if (playing) lens * loud * (level + soft[i] / peak * 0.5f).coerceIn(-1f, 1f) else 0f
+            val next = points[i] + (goal - points[i]) * 0.35f
+            points[i] = if (next.isFinite()) next else 0f
         }
-        if (t - last[0] > 70_000_000L) {
+        if (t - last[0] > 60_000_000L) {
             last[0] = t
             history.addLast(points.copyOf())
-            if (history.size > 18) history.removeFirst()
+            if (history.size > 26) history.removeFirst()
         }
+        // con el color original va cambiando de azul a celeste y verde agua, como en la PSP
+        val ink = if (color != Color(0xFF35E04A)) color
+            else Color.hsv(200f + 40f * sin(seconds * 0.35f), 0.95f, 1f)
         val mid = size.height / 2
-        val amp = minOf(size.height * 0.45f, size.width * 0.35f)
-        val margin = size.width * 0.06f
+        val amp = minOf(size.height * 0.45f, size.width * 0.3f)
+        val margin = size.width * 0.05f
         fun path(v: FloatArray): Path {
             val step = (size.width - margin * 2) / 47
             val p = Path()
@@ -152,11 +114,10 @@ private fun PspLines(playing: Boolean, color: Color, modifier: Modifier) {
             return p
         }
         history.forEachIndexed { k, v ->
-            drawPath(path(v), color.copy(alpha = 0.12f + 0.25f * k / history.size), style = Stroke(1.2.dp.toPx()))
+            drawPath(path(v), ink.copy(alpha = 0.2f + 0.45f * k / history.size), style = Stroke(1.3.dp.toPx()))
         }
         val front = path(points)
-        drawPath(front, color.copy(alpha = 0.15f), style = Stroke(12.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(front, color.copy(alpha = 0.4f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(front, lerp(color, Color.White, 0.35f), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(front, ink.copy(alpha = 0.25f), style = Stroke(7.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(front, lerp(ink, Color.White, 0.25f), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
     }
 }
