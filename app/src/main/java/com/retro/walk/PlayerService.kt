@@ -114,11 +114,32 @@ class PlayerService : MediaSessionService() {
 class Meter : TeeAudioProcessor.AudioBufferSink {
     private var low = 0f
     private var last = 0f
-    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {}
+    private var rate = 44100
+    private var channels = 2
+    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) { rate = sampleRateHz; channels = channelCount.coerceAtLeast(1) }
+
+    // Forma de onda (48 puntos) y 12 bandas de frecuencia con el algoritmo de Goertzel
+    private fun analyze(data: java.nio.ShortBuffer) {
+        val n = minOf(data.remaining() / channels, 1024)
+        if (n < 96) return
+        val mono = FloatArray(n) { data.get(it * channels) / 32768f }
+        val step = n / 48
+        Levels.wave = FloatArray(48) { i -> var sum = 0f; for (k in 0 until step) sum += mono[i * step + k]; sum / step }
+        Levels.bands = FloatArray(12) { i ->
+            val f = 60f * Math.pow(200.0, i / 11.0).toFloat()
+            val c = 2f * kotlin.math.cos(2f * Math.PI.toFloat() * f / rate)
+            var a = 0f; var b = 0f
+            for (v in mono) { val x = v + c * a - b; b = a; a = x }
+            val power = (a * a + b * b - c * a * b).coerceAtLeast(0f)
+            val amp = 2f * kotlin.math.sqrt(power) / n * kotlin.math.sqrt(f / 100f)
+            ((20f * kotlin.math.log10(amp + 1e-6f) + 42f) / 36f).coerceIn(0f, 1f)
+        }
+    }
     override fun handleBuffer(buffer: ByteBuffer) {
         val data = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val n = data.remaining()
         if (n == 0) return
+        analyze(data)
         var b = 0f; var m = 0f; var h = 0f
         for (i in 0 until n) {
             val v = data.get(i) / 32768f

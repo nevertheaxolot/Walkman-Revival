@@ -48,27 +48,6 @@ fun WaveLayer() {
     Canvas(Modifier.fillMaxSize().graphicsLayer { }) { waves(t.value) }
 }
 
-fun DrawScope.pspBars(levels: FloatArray) {
-    val columns = levels.size
-    val rows = 9
-    val cw = size.width / columns
-    val rh = size.height * 0.6f / rows
-    for (i in 0 until columns) for (r in 0 until rows) {
-        val on = r < (levels[i] * rows).toInt().coerceAtLeast(1)
-        val c = if (r >= 8) Color(0xFFFF4A3D) else if (r >= 5) Color(0xFFFFA726) else Color(0xFF6FE6FF)
-        val side = minOf(cw * 0.66f, rh * 0.78f)
-        val at = Offset(i * cw + (cw - side) / 2, size.height * 0.8f - (r + 1) * rh)
-        if (on) {
-            for (g in 3 downTo 1) {
-                val grow = side * 0.12f * g
-                drawRect(c.copy(alpha = 0.3f / g), at - Offset(grow, grow), Size(side + grow * 2, side + grow * 2))
-            }
-            drawRect(Brush.verticalGradient(listOf(Color.White, c, c), at.y, at.y + side), at, Size(side, side))
-            drawRect(Color.White.copy(alpha = 0.55f), at + Offset(side * 0.15f, side * 0.1f), Size(side * 0.7f, side * 0.3f))
-        } else drawRect(c.copy(alpha = 0.12f), at, Size(side, side))
-    }
-}
-
 // Cinta de PS Vita: usa el vertex shader original (assets/twist.vert)
 class RibbonView(context: Context, @Volatile var tint: Color) : GLSurfaceView(context), GLSurfaceView.Renderer {
     private val nx = 120

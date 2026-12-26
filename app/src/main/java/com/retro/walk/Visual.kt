@@ -30,6 +30,8 @@ object Levels {
     @Volatile var bass = 0f
     @Volatile var mid = 0f
     @Volatile var high = 0f
+    @Volatile var wave = FloatArray(48)
+    @Volatile var bands = FloatArray(12)
 }
 
 // Se oscurece y el contenido aparece rápido al cambiar de apartado
@@ -153,15 +155,17 @@ fun VisualizerScreen(song: Song?, s: State, p: MediaController?, color: Color, c
     Column(Modifier.fillMaxSize().background(Color.Black).displayCutoutPadding()) {
         Row(Modifier.fillMaxWidth().glass().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Ico("back", 40.dp) { close() }
-            Text(listOf("Ondas XMB", "Barras PSP", "Cinta PS Vita")[style], Modifier.weight(1f), fontSize = 18.sp, maxLines = 1)
+            Text(listOf("Ondas XMB", "Barras PSP", "Cinta PS Vita", "Líneas PSP")[style], Modifier.weight(1f), fontSize = 18.sp, maxLines = 1)
             if (style != 1) Text("Color", Modifier.padding(end = 8.dp).clickable { tone = (tone + 1) % (tones.size + 1); store.edit().putInt("tone", tone).apply() }
                 .glass().padding(14.dp, 8.dp), color = chosen.copy(alpha = 1f).let { lerp(it, Color.White, 0.4f) })
             if (lyrics) Text("Importar", Modifier.padding(end = 8.dp).clickable { pick.launch(arrayOf("*/*")) }.glass().padding(14.dp, 8.dp))
             Text("Letra", Modifier.clickable { lyrics = !lyrics; store.edit().putBoolean("lyrics", lyrics).apply() }.glass().padding(14.dp, 8.dp),
                 color = if (lyrics) Color(0xFF7FE8FF) else Color.White)
         }
-        Box(Modifier.weight(1f).fillMaxWidth().clickable { style = (style + 1) % 3; store.edit().putInt("style", style).apply() }) {
-            if (style == 2) {
+        Box(Modifier.weight(1f).fillMaxWidth().clickable { style = (style + 1) % 4; store.edit().putInt("style", style).apply() }) {
+            if (style == 1 || style == 3) {
+                PspScreen(song, s, style == 3, if (tone == 0) Color(0xFF35E04A) else lerp(chosen, Color.White, 0.25f))
+            } else if (style == 2) {
                 androidx.compose.ui.viewinterop.AndroidView(factory = { RibbonView(it, ribbon) },
                     modifier = Modifier.fillMaxSize(), update = { it.tint = ribbon }, onRelease = { it.onPause() })
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
@@ -178,18 +182,7 @@ fun VisualizerScreen(song: Song?, s: State, p: MediaController?, color: Color, c
                     drawCircle(Color.White.copy(alpha = 0.5f), r, Offset(x, y), style = Stroke(2f))
                     drawOval(Color.White.copy(alpha = 0.65f), Offset(x - r * .55f, y - r * .8f), Size(r * 1.1f, r * .5f))
                 }
-                when (style) {
-                    0 -> {
-                        waves(t, bass)
-                    }
-                    1 -> {
-                        drawRect(Color.Black)
-                        pspBars(FloatArray(11) { i ->
-                            val level = if (i < 4) bass else if (i < 8) mid else high
-                            (level * (0.7f + 0.3f * sin(t * 6 + i * 2.3f))).coerceIn(0f, 1f)
-                        })
-                    }
-                }
+                waves(t, bass)
             }
             if (lyrics) LyricsView(text, s)
             val veil = remember { Animatable(1f) }
@@ -205,7 +198,7 @@ fun VisualizerScreen(song: Song?, s: State, p: MediaController?, color: Color, c
             }
         }
         Column(Modifier.fillMaxWidth().glass().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (style == 0 || style == 2) Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(song, Modifier.size(42.dp), 140)
                 Box(Modifier.padding(horizontal = 8.dp).size(3.dp, 40.dp).background(Color(0xFFC030FF)))
                 Column(Modifier.weight(1f)) {
@@ -214,7 +207,7 @@ fun VisualizerScreen(song: Song?, s: State, p: MediaController?, color: Color, c
                 }
                 if (wide) buttons()
             }
-            if (!wide) buttons()
+            if (!wide || style == 1 || style == 3) buttons()
         }
     }
 }

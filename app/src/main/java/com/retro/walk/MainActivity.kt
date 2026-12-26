@@ -60,6 +60,14 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.BorderStroke
 import kotlinx.coroutines.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 
 data class Song(val uri: String, val title: String, val artist: String, val album: String, val added: Long, val ms: Long) {
     fun item() = MediaItem.Builder().setMediaId(uri).setMediaMetadata(
@@ -254,7 +262,7 @@ fun App() {
                 }
             }
             val wide = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
-            Column(Modifier.weight(1f).fillMaxWidth().refocus(tab to queueOpen)) {
+            Column(Modifier.weight(1f).fillMaxWidth().refocus(Triple(tab, queueOpen, Albums.editing == null))) {
                 if (tab == 1) {
                     Library(songs, favs, current, search, { search = it }, Modifier.weight(1f).fillMaxWidth().background(Color(0xCC101010))) { l, i -> play(l, i) }
                 } else if (queueOpen) {
@@ -267,7 +275,17 @@ fun App() {
                                     Text("Cola de reproducción", fontSize = if (wide) 24.sp else 34.sp, fontWeight = FontWeight.Light, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            SongList(queue, current, Modifier.weight(1f)) { player?.seekTo(it, 0L); player?.play() }
+                            SongList(queue, current, Modifier.weight(1f), onMove = { a, b ->
+                                player?.let { p ->
+                                    val x = s.queue.indexOf(queue[a].uri)
+                                    val y = s.queue.indexOf(queue[b].uri)
+                                    if (x >= 0 && y >= 0) {
+                                        p.moveMediaItem(x, y)
+                                        s = s.copy(queue = s.queue.toMutableList().apply { add(y, removeAt(x)) }, index = p.currentMediaItemIndex)
+                                        if (s.shuffle) toast(ctx, "Apaga el aleatorio para seguir este orden")
+                                    }
+                                }
+                            }) { player?.seekTo(it, 0L); player?.play() }
                         }
                     }
                     if (wide) Row(Modifier.weight(1f)) {
@@ -293,7 +311,7 @@ fun App() {
         }
     }
         if (effects) EqualizerScreen { effects = false }
-        AlbumEditor(ctx, songs)
+        AlbumEditor(ctx, songs, tint, classic)
         DeleteHost { gone ->
             player?.let { p -> for (i in p.mediaItemCount - 1 downTo 0) if (p.getMediaItemAt(i).mediaId == gone.uri) p.removeMediaItem(i) }
             granted++
@@ -596,14 +614,87 @@ fun Flow(list: List<Song>, s: State, p: MediaController?, modifier: Modifier) {
     }
 }
 
+// Con onMove (solo la cola) se puede mantener apretado sobre los puntos y arrastrar
+@Composable
+fun SongList(list: List<Song>, current: Song?, modifier: Modifier, onMove: ((Int, Int) -> Unit)? = null, onClick: (Int) -> Unit) {
+    val state = rememberLazyListState(maxOf(list.indexOf(current) - 1, 0))
+    var from by remember { mutableIntStateOf(-1) }
+    var finger by remember { mutableFloatStateOf(0f) }
+    var grab by remember { mutableFloatStateOf(0f) }
+    var row by remember { mutableIntStateOf(0) }
+    val songs by rememberUpdatedState(list)
+    val move by rememberUpdatedState(onMove)
+    val haptic = LocalHapticFeedback.current
+    fun target(): Int {
+        val items = state.layoutInfo.visibleItemsInfo
+        val center = finger - grab + row / 2
+        return (items.firstOrNull { center < it.offset + it.size } ?: items.lastOrNull())?.index ?: from
+    }
+    val to = if (from >= 0) target() else -1
+    // cerca de los bordes la lista avanza sola
+    LaunchedEffect(from >= 0) {
+        while (from >= 0) {
+            val edge = row.toFloat()
+            val step = row / 6f
+            if (finger < edge) state.scrollBy(-step)
+            else if (finger > state.layoutInfo.viewportSize.height - edge) state.scrollBy(step)
+            delay(16)
+        }
+    }
+    Box(modifier.fillMaxWidth().clipToBounds().pointerInput(state) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (move == null || down.position.x > 48.dp.toPx()) return@awaitEachGesture
+            val item = state.layoutInfo.visibleItemsInfo.firstOrNull { down.position.y.toInt() in it.offset until it.offset + it.size }
+                ?: return@awaitEachGesture
+            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            row = item.size
+            grab = press.position.y - item.offset
+            finger = press.position.y
+            from = item.index
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            try {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) {
+                        val end = target()
+                        if (end != from && from in songs.indices && end in songs.indices) move?.invoke(from, end)
+                        break
+                    }
+                    finger = change.position.y
+                }
+            } finally { from = -1 }
+        }
+    }) {
+        LazyColumn(Modifier.fillMaxSize(), state) {
+            itemsIndexed(list) { i, song ->
+                val shift by animateFloatAsState(when {
+                    from < 0 || i == from -> 0f
+                    i > from && i <= to -> -row.toFloat()
+                    i < from && i >= to -> row.toFloat()
+                    else -> 0f
+                }, if (from >= 0) tween(120) else snap(), label = "move")
+                Box(Modifier.graphicsLayer { translationY = shift; alpha = if (i == from) 0f else 1f }) {
+                    SongRow(song, current, onMove != null) { onClick(i) }
+                }
+            }
+        }
+        list.getOrNull(from)?.let { song ->
+            Box(Modifier.offset { IntOffset(0, (finger - grab).toInt()) }.glass()) { SongRow(song, current, true) {} }
+        }
+    }
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun SongList(list: List<Song>, current: Song?, modifier: Modifier, onClick: (Int) -> Unit) {
-    val state = rememberLazyListState(maxOf(list.indexOf(current) - 1, 0))
-    LazyColumn(modifier.fillMaxWidth(), state) {
-        itemsIndexed(list) { i, song ->
-            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onClick(i) }, onLongClick = { DeleteAsk.song = song }).padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.w_grip), null, Modifier.size(16.dp, 30.dp), alpha = 0.5f)
+fun SongRow(song: Song, current: Song?, draggable: Boolean, onClick: () -> Unit) {
+    val press = Modifier.combinedClickable(onClick = onClick, onLongClick = { DeleteAsk.song = song })
+    Column {
+        // en la cola los puntos quedan fuera del toque normal, para que mantenerlos no abra "Borrar"
+        Row(Modifier.fillMaxWidth().then(if (draggable) Modifier else press).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.w_grip), null, Modifier.size(16.dp, 30.dp), alpha = if (draggable) 0.9f else 0.5f)
+            Row(Modifier.weight(1f).then(if (draggable) press else Modifier).padding(top = 8.dp, bottom = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Row {
                         if (song.uri == current?.uri) Text("▶ ", color = Color(0xFF66E020), fontSize = 14.sp)
@@ -616,7 +707,7 @@ fun SongList(list: List<Song>, current: Song?, modifier: Modifier, onClick: (Int
                     Text(time(song.ms), fontSize = 14.sp)
                 }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x22FFFFFF)))
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x22FFFFFF)))
     }
 }
