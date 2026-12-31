@@ -23,14 +23,17 @@ import kotlin.math.*
 object Eq {
     val gains = FloatArray(6)
     @Volatile var version = 0
+    @Volatile var boost = 1f // volumen extra: 1 = 100 %, 3 = 300 %
     fun load(c: Context) {
         val p = c.getSharedPreferences("eq", 0)
         for (i in 0..5) gains[i] = p.getFloat("g$i", 0f)
+        boost = p.getFloat("boost", 1f).coerceIn(1f, 3f)
         version++
     }
     fun save(c: Context) {
         val e = c.getSharedPreferences("eq", 0).edit()
         for (i in 0..5) e.putFloat("g$i", gains[i])
+        e.putFloat("boost", boost)
         e.apply()
     }
 }
@@ -79,6 +82,9 @@ class EqProcessor : BaseAudioProcessor() {
         if (memory.size != channels) memory = Array(channels) { FloatArray(24) }
         val out = replaceOutputBuffer(inputBuffer.remaining())
         var ch = 0
+        val extra = boost
+        val knee = 24000f
+        val room = 32767f - knee
         while (inputBuffer.remaining() >= 2) {
             var x = inputBuffer.short * volume
             val m = memory[ch]
@@ -88,6 +94,11 @@ class EqProcessor : BaseAudioProcessor() {
                 m[i * 2] = f[1] * x - f[3] * y + m[i * 2 + 1]
                 m[i * 2 + 1] = f[2] * x - f[4] * y
                 x = y
+            }
+            if (extra > 1f) {
+                x *= extra
+                // limitador suave: redondea los picos en vez de cortarlos
+                if (abs(x) > knee) x = sign(x) * (knee + room * tanh((abs(x) - knee) / room))
             }
             out.putShort(x.coerceIn(-32768f, 32767f).toInt().toShort())
             ch = (ch + 1) % channels
@@ -117,6 +128,13 @@ fun EqualizerScreen(close: () -> Unit) {
     val preset = presets.indexOfFirst { it.second.toList() == g }
     fun move(d: Int) = apply(presets[((if (preset < 0) 0 else preset + d) + presets.size) % presets.size].second.toList())
     val blue = Color(0xFF3FB4FF)
+    var boost by remember { mutableFloatStateOf(Eq.boost) }
+    fun louder(fraction: Float) {
+        // de 100 % a 300 % en pasos de 10
+        boost = 1f + (fraction.coerceIn(0f, 1f) * 20).roundToInt() / 10f
+        Eq.boost = boost
+        Eq.save(ctx)
+    }
     BackHandler { close() }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF34343A), Color(0xFF0C0C0E))))
         .pointerInput(Unit) { detectTapGestures { } }.displayCutoutPadding()) {
@@ -128,6 +146,20 @@ fun EqualizerScreen(close: () -> Unit) {
             Text(if (preset < 0) "Personalizado" else presets[preset].first, Modifier.weight(1f), color = blue, fontSize = 22.sp)
             Text("‹", Modifier.clickable { move(-1) }.padding(14.dp, 4.dp), color = blue, fontSize = 30.sp)
             Text("›", Modifier.clickable { move(1) }.padding(14.dp, 4.dp), color = blue, fontSize = 30.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("VOLUMEN", color = Color.White, fontSize = 13.sp)
+            Canvas(Modifier.weight(1f).height(40.dp).padding(horizontal = 18.dp).pointerInput(Unit) {
+                detectHorizontalDragGestures { ch, _ -> louder(ch.position.x / size.width) }
+            }.pointerInput(Unit) { detectTapGestures { louder(it.x / size.width) } }) {
+                val y = size.height / 2
+                val x = size.width * (boost - 1f) / 2f
+                drawLine(Color.Black, Offset(0f, y), Offset(size.width, y), 9.dp.toPx(), StrokeCap.Round)
+                drawLine(blue, Offset(0f, y), Offset(x, y), 5.dp.toPx(), StrokeCap.Round)
+                drawCircle(Brush.verticalGradient(listOf(Color.White, Color(0xFF80858C))), 13.dp.toPx(), Offset(x, y))
+            }
+            Text("${(boost * 100).roundToInt()} %", Modifier.glass().padding(10.dp, 2.dp),
+                color = if (boost > 2f) Color(0xFFFF6B5E) else blue, fontSize = 18.sp)
         }
         Row(Modifier.weight(1f).fillMaxWidth().padding(16.dp, 10.dp)) {
             listOf("0.4", "1.0", "2.5", "6.3", "16 kHz").forEachIndexed { i, label ->
