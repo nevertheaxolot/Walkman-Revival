@@ -82,7 +82,7 @@ class EqProcessor : BaseAudioProcessor() {
         if (memory.size != channels) memory = Array(channels) { FloatArray(24) }
         val out = replaceOutputBuffer(inputBuffer.remaining())
         var ch = 0
-        val extra = boost
+        val extra = Eq.boost
         val knee = 24000f
         val room = 32767f - knee
         while (inputBuffer.remaining() >= 2) {
